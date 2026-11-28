@@ -1,4 +1,4 @@
-### a Multi-Tenant ML Job Scheduler & Log Anomaly Pipeline in Python
+# a Multi-Tenant ML Job Scheduler & Log Anomaly Pipeline in Python
 
 ## Core Concept
 
@@ -13,6 +13,7 @@ A lightweight distributed job scheduler (built with FastAPI, Redis or SQLite, an
 
 ## System Architecture & Folder Structure
 
+```text
 ml-job-scheduler/
 ├── app/
 │ ├── main.py # FastAPI endpoints (/jobs, /teams, /metrics)
@@ -25,6 +26,7 @@ ml-job-scheduler/
 │ └── test_worker.py # Integration tests for timeouts, crashes, and retries
 ├── Dockerfile # Optional containerization for Linux environment parity
 └── README.md # Architecture diagram, design trade-offs, benchmarks
+```
 
 ## Milestone 1: Persistent State & REST API
 
