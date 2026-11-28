@@ -26,7 +26,12 @@ def _job_response(job: dict[str, Any]) -> dict[str, Any]:
     return response
 
 
-def create_app(db_path: str | Path | None = None) -> FastAPI:
+def create_app(
+    db_path: str | Path | None = None, max_cluster_slots: int = 4
+) -> FastAPI:
+    if max_cluster_slots <= 0:
+        raise ValueError("max_cluster_slots must be greater than zero")
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         db.initialize_database(db_path)
@@ -46,6 +51,11 @@ def create_app(db_path: str | Path | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
                 detail="cpu_required exceeds the team's max_cpu_slots",
+            )
+        if submission.cpu_required > max_cluster_slots:
+            raise HTTPException(
+                status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
+                detail="cpu_required exceeds the cluster's max_cluster_slots",
             )
 
         job = db.create_job(

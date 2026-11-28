@@ -125,10 +125,49 @@ def update_job_status(
     job_id: str,
     status: str,
     db_path: str | Path | None = None,
+    max_cluster_slots: int = 4,
 ) -> dict[str, Any] | None:
     if status not in JOB_STATUSES:
         raise ValueError(f"Unsupported job status: {status}")
     with closing(_connect(db_path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = connection.execute(
+            "SELECT team_id, cpu_required, status FROM jobs WHERE job_id = ?",
+            (job_id,),
+        ).fetchone()
+        if current is None:
+            return None
+
+        if current["status"] != "RUNNING" and status == "RUNNING":
+            if max_cluster_slots <= 0:
+                raise ValueError("max_cluster_slots must be greater than zero")
+            active_slots = connection.execute(
+                "SELECT COALESCE(SUM(active_slots), 0) FROM teams"
+            ).fetchone()[0]
+            if active_slots + current["cpu_required"] > max_cluster_slots:
+                raise ValueError("The cluster has insufficient available CPU slots")
+            updated_team = connection.execute(
+                """
+                UPDATE teams
+                SET active_slots = active_slots + ?
+                WHERE team_id = ? AND active_slots + ? <= max_cpu_slots
+                """,
+                (current["cpu_required"], current["team_id"], current["cpu_required"]),
+            )
+            if updated_team.rowcount != 1:
+                raise ValueError("The team has insufficient available CPU slots")
+        elif current["status"] == "RUNNING" and status != "RUNNING":
+            updated_team = connection.execute(
+                """
+                UPDATE teams
+                SET active_slots = active_slots - ?
+                WHERE team_id = ? AND active_slots >= ?
+                """,
+                (current["cpu_required"], current["team_id"], current["cpu_required"]),
+            )
+            if updated_team.rowcount != 1:
+                raise RuntimeError("Unable to release the job's reserved CPU slots")
+
         connection.execute(
             "UPDATE jobs SET status = ? WHERE job_id = ?", (status, job_id)
         )
@@ -142,6 +181,26 @@ def cancel_job(
     job_id: str, db_path: str | Path | None = None
 ) -> dict[str, Any] | None:
     with closing(_connect(db_path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        current = connection.execute(
+            "SELECT team_id, cpu_required, status FROM jobs WHERE job_id = ?",
+            (job_id,),
+        ).fetchone()
+        if current is None:
+            return None
+
+        if current["status"] == "RUNNING":
+            updated_team = connection.execute(
+                """
+                UPDATE teams
+                SET active_slots = active_slots - ?
+                WHERE team_id = ? AND active_slots >= ?
+                """,
+                (current["cpu_required"], current["team_id"], current["cpu_required"]),
+            )
+            if updated_team.rowcount != 1:
+                raise RuntimeError("Unable to release the job's reserved CPU slots")
+
         connection.execute(
             """
             UPDATE jobs
