@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.db import create_team, initialize_database, update_job_status
+from app.db import create_team, get_team, initialize_database, update_job_status
 from app.main import create_app
 
 
@@ -55,6 +55,7 @@ class JobApiTests(unittest.TestCase):
         running_result = self.client.delete(f"/jobs/{running['job_id']}")
         self.assertEqual(running_result.status_code, 200)
         self.assertEqual(running_result.json()["status"], "CANCELLED")
+        self.assertEqual(get_team("team-a", self.db_path)["active_slots"], 0)
 
     def test_delete_preserves_terminal_status(self) -> None:
         succeeded = self.submit_job()
@@ -76,6 +77,16 @@ class JobApiTests(unittest.TestCase):
 
         self.assertEqual(missing_team.status_code, 404)
         self.assertEqual(oversized_job.status_code, 422)
+
+    def test_submission_rejects_job_larger_than_configured_cluster_cap(self) -> None:
+        with TestClient(create_app(self.db_path, max_cluster_slots=2)) as client:
+            response = client.post(
+                "/jobs",
+                json={"team_id": "team-a", "priority": 1, "cpu_required": 3},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("cluster", response.json()["detail"])
 
     def test_poll_and_delete_return_not_found_for_unknown_job(self) -> None:
         self.assertEqual(self.client.get("/jobs/unknown").status_code, 404)

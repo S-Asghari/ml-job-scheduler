@@ -65,6 +65,21 @@ fields are retained in the job's JSON payload.
 terminal jobs keep their existing status. Process termination will be connected
 when the worker lifecycle is implemented.
 
+## Milestone 2: Fair-Share & Priority Scheduler
+
+`app.scheduler.claim_next_job(db_path, max_cluster_slots=4)` atomically claims
+the next eligible queued job. It uses SQLite `BEGIN IMMEDIATE` so concurrent
+claims cannot claim the same job or exceed slot limits. Eligible jobs are ranked
+by the team's active-slot ratio, then descending numeric priority, then
+creation time. A job must fit both its team's remaining slots and the remaining
+cluster-wide slots.
+
+Claiming a job reserves its `cpu_required` team slots. `update_job_status`
+releases those slots when a running job leaves `RUNNING`; cancelling a running
+job also releases them. Pass the global slot cap as `max_cluster_slots` to
+`create_app` and `claim_next_job`; both default to 4. Job submissions larger
+than either their team's limit or the cluster cap are rejected.
+
 Run the focused tests with:
 
 ```bash
