@@ -33,6 +33,7 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
+    # Verifies submission defaults, persistence, and polling payload consistency.
     def test_submit_and_poll_persists_payload_and_defaults_cpu(self) -> None:
         submitted = self.submit_job()
 
@@ -44,6 +45,7 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(polled.status_code, 200)
         self.assertEqual(polled.json()["payload"], submitted["payload"])
 
+    # Verifies deletion cancels both queued and running jobs.
     def test_delete_cancels_queued_and_running_jobs(self) -> None:
         queued = self.submit_job()
         queued_result = self.client.delete(f"/jobs/{queued['job_id']}")
@@ -57,6 +59,7 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(running_result.json()["status"], "CANCELLED")
         self.assertEqual(get_team("team-a", self.db_path)["active_slots"], 0)
 
+    # Verifies deletion preserves jobs in terminal states.
     def test_delete_preserves_terminal_status(self) -> None:
         succeeded = self.submit_job()
         update_job_status(succeeded["job_id"], "SUCCEEDED", self.db_path)
@@ -66,6 +69,7 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "SUCCEEDED")
 
+    # Verifies missing teams and oversized CPU requests are rejected.
     def test_submission_rejects_missing_team_and_impossible_cpu_request(self) -> None:
         missing_team = self.client.post(
             "/jobs", json={"team_id": "unknown", "priority": 1}
@@ -78,6 +82,7 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(missing_team.status_code, 404)
         self.assertEqual(oversized_job.status_code, 422)
 
+    # Verifies jobs exceeding the configured cluster capacity are rejected.
     def test_submission_rejects_job_larger_than_configured_cluster_cap(self) -> None:
         with TestClient(create_app(self.db_path, max_cluster_slots=2)) as client:
             response = client.post(
@@ -88,6 +93,7 @@ class JobApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertIn("cluster", response.json()["detail"])
 
+    # Verifies unknown job IDs return 404 for polling and deletion.
     def test_poll_and_delete_return_not_found_for_unknown_job(self) -> None:
         self.assertEqual(self.client.get("/jobs/unknown").status_code, 404)
         self.assertEqual(self.client.delete("/jobs/unknown").status_code, 404)

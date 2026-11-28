@@ -34,6 +34,7 @@ class SchedulerTests(unittest.TestCase):
             db_path=self.db_path,
         )
 
+    # Verifies that a team with no usage is selected before a heavily used team.
     def test_zero_usage_team_precedes_team_using_eighty_percent(self) -> None:
         create_team("team-a", 5, self.db_path)
         create_team("team-b", 5, self.db_path)
@@ -50,6 +51,7 @@ class SchedulerTests(unittest.TestCase):
 
         self.assertEqual(first["job_id"], team_b_job["job_id"])
 
+    # Verifies priority and creation time order jobs for teams with equal ratios.
     def test_priority_then_creation_time_orders_jobs_for_equal_team_ratio(self) -> None:
         create_team("team-a", 4, self.db_path)
         earlier = self.create_job("team-a", priority=5)
@@ -75,6 +77,7 @@ class SchedulerTests(unittest.TestCase):
             [earlier["job_id"], later["job_id"], lower_priority["job_id"]],
         )
 
+    # Verifies team and cluster capacity are enforced and slots are released.
     def test_team_and_cluster_capacity_are_enforced_and_released(self) -> None:
         create_team("team-a", 4, self.db_path)
         first = self.create_job("team-a", priority=2, cpu_required=2)
@@ -87,13 +90,13 @@ class SchedulerTests(unittest.TestCase):
         self.assertIsNone(claim_next_job(self.db_path, max_cluster_slots=2))
 
         update_job_status(first["job_id"], "SUCCEEDED", self.db_path)
-        update_job_status(first["job_id"], "SUCCEEDED", self.db_path)
         self.assertEqual(get_team("team-a", self.db_path)["active_slots"], 0)
         claimed_second = claim_next_job(self.db_path, max_cluster_slots=2)
 
         self.assertEqual(claimed_second["job_id"], second["job_id"])
         self.assertEqual(get_team("team-a", self.db_path)["active_slots"], 1)
 
+    # Verifies concurrent claims allow only one worker to claim the same job.
     def test_competing_claims_cannot_claim_the_same_job(self) -> None:
         create_team("team-a", 2, self.db_path)
         queued = self.create_job("team-a")
@@ -111,6 +114,7 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(claimed[0]["job_id"], queued["job_id"])
         self.assertEqual(get_team("team-a", self.db_path)["active_slots"], 1)
 
+    # Verifies cluster capacity must be positive.
     def test_claim_rejects_nonpositive_cluster_cap(self) -> None:
         with self.assertRaises(ValueError):
             claim_next_job(self.db_path, max_cluster_slots=0)

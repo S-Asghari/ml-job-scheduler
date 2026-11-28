@@ -15,6 +15,7 @@ class DatabaseTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
 
+    # Tests WAL mode and persistence of a job's status and payload.
     def test_database_uses_wal_and_persists_job_payload(self) -> None:
         create_team("team-a", 4, self.db_path)
         job = create_job(
@@ -37,6 +38,7 @@ class DatabaseTests(unittest.TestCase):
             '{"dataset_size":10000,"task_type":"batch_inference"}',
         )
 
+    # Tests that a job cannot reference a nonexistent team.
     def test_job_requires_an_existing_team(self) -> None:
         with self.assertRaises(sqlite3.IntegrityError):
             create_job(
