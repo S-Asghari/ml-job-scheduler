@@ -1,11 +1,19 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
-from app.db import create_team, get_team, initialize_database, update_job_status
+from app.db import (
+    create_job,
+    create_team,
+    get_team,
+    initialize_database,
+    update_job_status,
+)
 from app.main import create_app
+from app.worker import ProcessMetrics
 
 
 class JobApiTests(unittest.TestCase):
@@ -39,6 +47,8 @@ class JobApiTests(unittest.TestCase):
 
         self.assertEqual(submitted["status"], "QUEUED")
         self.assertEqual(submitted["cpu_required"], 1)
+        self.assertEqual(submitted["max_retries"], 3)
+        self.assertEqual(submitted["timeout_seconds"], 300)
         self.assertEqual(submitted["payload"]["dataset_size"], 10000)
 
         polled = self.client.get(f"/jobs/{submitted['job_id']}")
@@ -68,6 +78,29 @@ class JobApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "SUCCEEDED")
+
+    def test_delete_terminates_active_child_before_cancelling_running_job(self) -> None:
+        worker = self.client.app.state.worker
+        worker._stop_event.set()
+        running = create_job("team-a", 1, 1, {}, self.db_path)
+        update_job_status(running["job_id"], "RUNNING", self.db_path)
+
+        with patch.object(
+            worker,
+            "terminate_job",
+            new=AsyncMock(return_value=ProcessMetrics(-15, 1024, 0.5)),
+        ) as terminate:
+            response = self.client.delete(f"/jobs/{running['job_id']}")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "CANCELLED")
+        self.assertEqual(response.json()["exit_code"], -15)
+        self.assertEqual(response.json()["peak_rss_bytes"], 1024)
+        self.assertAlmostEqual(response.json()["cpu_time_seconds"], 0.5)
+        self.assertEqual(response.json()["retry_count"], 0)
+        self.assertIsNone(response.json()["next_run_at"])
+        terminate.assert_awaited_once_with(running["job_id"])
+        self.assertEqual(get_team("team-a", self.db_path)["active_slots"], 0)
 
     # Verifies missing teams and oversized CPU requests are rejected.
     def test_submission_rejects_missing_team_and_impossible_cpu_request(self) -> None:

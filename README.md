@@ -80,6 +80,37 @@ job also releases them. Pass the global slot cap as `max_cluster_slots` to
 `create_app` and `claim_next_job`; both default to 4. Job submissions larger
 than either their team's limit or the cluster cap are rejected.
 
+## Milestone 3: Process-Isolated Worker
+
+The FastAPI application starts a worker pool during its lifespan. Each claimed
+job runs in a separate Python process via `subprocess.Popen`; the scheduler
+process remains available if a task fails. Install the runtime dependencies
+with `python -m pip install -r requirements.txt`.
+
+Jobs accept optional `timeout_seconds` (default `300`) and `max_retries`
+(default `3`, maximum `30`) fields. The sample `isolation_forest` task trains a
+scikit-learn Isolation Forest on synthetic data; `batch_inference` is a
+lightweight placeholder task. For example:
+
+```json
+{
+  "team_id": "team-a",
+  "task_type": "isolation_forest",
+  "sample_count": 512,
+  "priority": 1,
+  "timeout_seconds": 60,
+  "max_retries": 2
+}
+```
+
+The worker samples peak RSS and CPU time and persists the totals on each job.
+Timed-out jobs receive SIGTERM and up to three seconds to exit before SIGKILL;
+they are not retried. Deleting a running job follows the same termination
+sequence and marks it `CANCELLED`. Other non-zero exits are retried up to the
+configured limit after 2, 4, and 8 seconds (then doubling for further retries).
+`GET /jobs/{job_id}` includes retry count, next retry time, process metrics,
+exit code, and the most recent error.
+
 Run the focused tests with:
 
 ```bash
