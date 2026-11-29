@@ -33,6 +33,10 @@ def claim_next_job(
             FROM jobs AS job
             JOIN teams AS team ON team.team_id = job.team_id
             WHERE job.status = 'QUEUED'
+              AND (
+                  job.next_run_at IS NULL
+                  OR job.next_run_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+              )
             """
         ).fetchall()
 

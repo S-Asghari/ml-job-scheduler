@@ -2,6 +2,8 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.db import (
@@ -9,6 +11,7 @@ from app.db import (
     create_team,
     get_team,
     initialize_database,
+    requeue_job,
     update_job_status,
 )
 from app.scheduler import claim_next_job
@@ -58,7 +61,7 @@ class SchedulerTests(unittest.TestCase):
         later = self.create_job("team-a", priority=5)
         lower_priority = self.create_job("team-a", priority=2)
 
-        with sqlite3.connect(self.db_path) as connection:
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
             connection.execute(
                 "UPDATE jobs SET created_at = ? WHERE job_id = ?",
                 ("2024-01-01T00:00:00.000Z", earlier["job_id"]),
@@ -118,3 +121,15 @@ class SchedulerTests(unittest.TestCase):
     def test_claim_rejects_nonpositive_cluster_cap(self) -> None:
         with self.assertRaises(ValueError):
             claim_next_job(self.db_path, max_cluster_slots=0)
+
+    def test_retry_is_not_claimed_before_its_backoff_deadline(self) -> None:
+        create_team("team-a", 2, self.db_path)
+        job = self.create_job("team-a")
+        update_job_status(job["job_id"], "RUNNING", self.db_path)
+        requeue_job(
+            job["job_id"],
+            datetime.now(timezone.utc) + timedelta(seconds=30),
+            self.db_path,
+        )
+
+        self.assertIsNone(claim_next_job(self.db_path, max_cluster_slots=2))

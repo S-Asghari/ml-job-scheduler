@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from http import HTTPStatus
@@ -10,6 +11,7 @@ from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import db
+from app.worker import Worker
 
 
 class JobSubmission(BaseModel):
@@ -18,6 +20,8 @@ class JobSubmission(BaseModel):
     team_id: str = Field(min_length=1)
     priority: int
     cpu_required: int = Field(default=1, gt=0)
+    max_retries: int = Field(default=3, ge=0, le=30)
+    timeout_seconds: int = Field(default=300, gt=0)
 
 
 def _job_response(job: dict[str, Any]) -> dict[str, Any]:
@@ -32,10 +36,18 @@ def create_app(
     if max_cluster_slots <= 0:
         raise ValueError("max_cluster_slots must be greater than zero")
 
+    worker = Worker(db_path=db_path, max_cluster_slots=max_cluster_slots)
+
     @asynccontextmanager
-    async def lifespan(_: FastAPI):
+    async def lifespan(application: FastAPI):
         db.initialize_database(db_path)
-        yield
+        worker_task = asyncio.create_task(worker.run())
+        application.state.worker = worker
+        try:
+            yield
+        finally:
+            await worker.stop()
+            await worker_task
 
     app = FastAPI(title="ML Job Scheduler", lifespan=lifespan)
 
@@ -64,6 +76,8 @@ def create_app(
             cpu_required=submission.cpu_required,
             payload=submission.model_dump(mode="json"),
             db_path=db_path,
+            max_retries=submission.max_retries,
+            timeout_seconds=submission.timeout_seconds,
         )
         return _job_response(job)
 
@@ -78,8 +92,22 @@ def create_app(
         return _job_response(job)
 
     @app.delete("/jobs/{job_id}")
-    def cancel_job(job_id: str) -> dict[str, Any]:
-        job = db.cancel_job(job_id, db_path)
+    async def cancel_job(job_id: str) -> dict[str, Any]:
+        existing = db.get_job(job_id, db_path)
+        if existing is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Job '{job_id}' does not exist",
+            )
+        metrics = await worker.terminate_job(job_id)
+        job = db.cancel_job(
+            job_id,
+            db_path,
+            exit_code=metrics.exit_code if metrics is not None else None,
+            last_error="Cancelled by user",
+            peak_rss_bytes=metrics.peak_rss_bytes if metrics is not None else 0,
+            cpu_time_seconds=metrics.cpu_time_seconds if metrics is not None else 0.0,
+        )
         if job is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
